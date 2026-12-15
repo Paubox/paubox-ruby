@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'cgi'
+require 'erb'
 require 'json'
 require 'rest-client'
 
@@ -266,8 +266,10 @@ module Paubox
       post(path('broadcasts', id, 'cancel'))
     end
 
-    def list_broadcast_recipients(id, params)
-      get(path('broadcasts', id, 'recipients'), params)
+    def list_broadcast_recipients(id, type, params = {})
+      raise ArgumentError, 'type is required' if type.nil? || type.to_s.empty?
+
+      get(path('broadcasts', id, 'recipients'), (params || {}).merge(type: type))
     end
 
     def list_broadcast_clicked_links(id, params = {})
@@ -454,8 +456,11 @@ module Paubox
         if part.nil? || part.to_s.empty?
           raise ArgumentError, "#{parts[index - 1]} identifier must not be empty"
         end
+        if %w[. ..].include?(part.to_s)
+          raise ArgumentError, "#{parts[index - 1]} identifier must not be #{part.to_s.inspect}"
+        end
 
-        CGI.escape(part.to_s)
+        ERB::Util.url_encode(part.to_s)
       end.join('/')
     end
 
@@ -513,15 +518,13 @@ module Paubox
         nil
       end
       parsed  = {} unless parsed.is_a?(Hash)
-      message = parsed['message']
-      unless message.is_a?(String)
-        message = "Paubox Email API request failed: #{exception.class.name.split('::').last} " \
-                  "(status #{code || 'unknown'})"
-      end
+      legacy  = parsed['errors'].is_a?(Array) && parsed['errors'].first.is_a?(Hash) ? parsed['errors'].first : {}
+      message = [parsed['message'], legacy['details'], legacy['title']].find { |m| m.is_a?(String) && !m.empty? }
+      message ||= "Paubox Email API request failed (status #{code || 'unknown'})"
       Error.new(
         message,
-        status_code:   code || parsed['statusCode'],
-        name:          parsed['name'],
+        status_code:   code || parsed['statusCode'] || legacy['code'],
+        name:          parsed['name'] || legacy['title'],
         url:           url,
         response_body: response && response.body
       )

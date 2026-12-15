@@ -58,6 +58,18 @@ RSpec.describe Paubox::MarketingClient do
       expect { client.delete_contact(nil) }.to raise_error(ArgumentError, /contacts identifier/)
       expect { client.get_segment('') }.to raise_error(ArgumentError, /segments identifier/)
     end
+
+    it 'rejects dot segments before any request' do
+      expect { client.remove_contact_from_segment(id, '..') }.to raise_error(ArgumentError, /must not be "\.\."/)
+      expect { client.remove_form_from_segment(id, '.') }.to raise_error(ArgumentError, /must not be "\."/)
+      expect { client.get_contact('..') }.to raise_error(ArgumentError, /contacts identifier/)
+      expect(a_request(:any, /api\.paubox\.com/)).not_to have_been_made
+    end
+
+    it 'requires type for broadcast recipients' do
+      expect { client.list_broadcast_recipients(id, nil) }.to raise_error(ArgumentError, /type is required/)
+      expect { client.list_broadcast_recipients(id, '') }.to raise_error(ArgumentError, /type is required/)
+    end
   end
 
   describe 'operations' do
@@ -136,7 +148,7 @@ RSpec.describe Paubox::MarketingClient do
       [:send_broadcast, [:id, { expected_recipients_count: 1200 }], :post, 'broadcasts/:id/send',
        { expected_recipients_count: 1200 }],
       [:cancel_broadcast, [:id], :post, 'broadcasts/:id/cancel', nil],
-      [:list_broadcast_recipients, [:id, { type: 'opened' }], :get, 'broadcasts/:id/recipients?type=opened', nil],
+      [:list_broadcast_recipients, [:id, 'opened'], :get, 'broadcasts/:id/recipients?type=opened', nil],
       [:list_broadcast_clicked_links, [:id], :get, 'broadcasts/:id/clicked-links', nil],
 
       [:list_automations, [], :get, 'automations', nil],
@@ -233,6 +245,16 @@ RSpec.describe Paubox::MarketingClient do
       expect(client.create_contact(email: 'jane@example.com')).to eq(created)
     end
 
+    it 'returns the full object from creates on templates, suppressions, exports and imports' do
+      template = { 'object' => 'template', 'id' => id, 'name' => 'Welcome', 'status' => 'draft' }
+      stub_json(:post, "#{base}/templates", response: template, status: 201)
+      export = { 'object' => 'export', 'id' => id, 'status' => 'queued' }
+      stub_json(:post, "#{base}/exports", response: export, status: 202)
+
+      expect(client.create_template(name: 'Welcome')).to eq(template)
+      expect(client.create_export(type: 'contacts')).to eq(export)
+    end
+
     it 'returns the delete envelope' do
       envelope = { 'object' => 'contact', 'id' => id, 'deleted' => true }
       stub_json(:delete, "#{base}/contacts/#{id}", response: envelope)
@@ -287,6 +309,33 @@ RSpec.describe Paubox::MarketingClient do
       stub_json(:get, url)
 
       client.get_contact('jane+tag@example.com')
+
+      expect(a_request(:get, url)).to have_been_made.once
+    end
+
+    it 'encodes spaces in a path segment as %20' do
+      url = "#{base}/events/plan%20upgraded"
+      stub_json(:get, url)
+
+      client.get_event('plan upgraded')
+
+      expect(a_request(:get, url)).to have_been_made.once
+    end
+
+    it 'keeps a slash in an identifier from changing the path' do
+      url = "#{base}/templates/a%2F..%2F..%2Fforms"
+      stub_json(:get, url)
+
+      client.get_template('a/../../forms')
+
+      expect(a_request(:get, url)).to have_been_made.once
+    end
+
+    it 'sends type and paging for broadcast recipients' do
+      url = "#{base}/broadcasts/#{id}/recipients?limit=10&type=clicked"
+      stub_json(:get, url)
+
+      client.list_broadcast_recipients(id, 'clicked', limit: 10)
 
       expect(a_request(:get, url)).to have_been_made.once
     end
@@ -348,13 +397,53 @@ RSpec.describe Paubox::MarketingClient do
       }
     end
 
+    it 'maps the invalid key answer from a Marketing resource' do
+      body = '{"statusCode":403,"name":"invalid_api_key","message":"API key is invalid"}'
+      stub_request(:get, "#{base}/contacts").to_return(status: 403, body: body,
+                                                       headers: { 'Content-Type' => 'application/json' })
+
+      expect { client.list_contacts }.to raise_error(described_class::Error) { |e|
+        expect(e.status_code).to eq(403)
+        expect(e.name).to eq('invalid_api_key')
+        expect(e.message).to eq('API key is invalid')
+      }
+    end
+
+    it 'maps the errors-array answer from templates, template folders and suppressions' do
+      body = '{"errors":[{"code":401,"details":"Access token is missing or does not match endpoint username",' \
+             '"title":"Invalid Access Token"}]}'
+      %w[templates template-folders suppressions].each do |resource|
+        stub_request(:get, "#{base}/#{resource}").to_return(status: 401, body: body,
+                                                            headers: { 'Content-Type' => 'application/json' })
+      end
+
+      %i[list_templates list_template_folders list_suppressions].each do |method_name|
+        expect { client.public_send(method_name) }.to raise_error(described_class::Error) { |e|
+          expect(e.status_code).to eq(401)
+          expect(e.name).to eq('Invalid Access Token')
+          expect(e.message).to eq('Access token is missing or does not match endpoint username')
+          expect(e.response_body).to eq(body)
+        }
+      end
+    end
+
     it 'falls back to a generic message when the body is not the envelope' do
       stub_request(:get, "#{base}/topics").to_return(status: 502, body: '<html>bad gateway</html>')
 
       expect { client.list_topics }.to raise_error(described_class::Error) { |e|
         expect(e.status_code).to eq(502)
         expect(e.name).to be_nil
-        expect(e.message).to match(/status 502/)
+        expect(e.message).to eq('Paubox Email API request failed (status 502)')
+      }
+    end
+
+    it 'falls back to a generic message for an empty 404' do
+      stub_request(:get, "#{base}/topics").to_return(status: 404, body: '')
+
+      expect { client.list_topics }.to raise_error(described_class::Error) { |e|
+        expect(e.status_code).to eq(404)
+        expect(e.name).to be_nil
+        expect(e.message).to eq('Paubox Email API request failed (status 404)')
       }
     end
 
