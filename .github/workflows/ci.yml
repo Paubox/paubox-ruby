@@ -56,6 +56,7 @@ jobs:
           bundle exec ruby -Ilib -rjson -rpaubox -e '
             Paubox.configure { |c| c.api_key = "route-check" }
             puts Paubox::Client.new.send(:api_base_endpoint)
+            puts Paubox::MarketingClient.new.send(:api_base_endpoint)
             f = Paubox::FormsClient
             puts "#{f::FORMS_PROTOCOL}#{f::FORMS_HOST}#{f::FORMS_BASE}"
             # The webhooks base is probed with /endpoints appended. The gateway

@@ -12,6 +12,7 @@ require 'paubox/form'
 require 'paubox/form_submission'
 require 'paubox/forms_client'
 require 'paubox/webhooks_client'
+require 'paubox/marketing_client'
 require 'mail/paubox'
 
 module Paubox

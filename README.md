@@ -1,7 +1,7 @@
 <img src="https://avatars.githubusercontent.com/u/22528478?s=200&v=4" alt="Paubox" width="150px">
 
 # Paubox Gem
-This is the official Ruby wrapper for the Paubox API. It supports the Paubox Email API — which allows your application to send secure, HIPAA compliant email via Paubox and track deliveries and opens — and the Paubox Forms API, which allows you to fetch form definitions, submit form responses, and manage forms and their submissions.
+This is the official Ruby wrapper for the Paubox API. It supports the Paubox Email API — which allows your application to send secure, HIPAA compliant email via Paubox and track deliveries and opens — and the Paubox Forms API, which allows you to fetch form definitions, submit form responses, and manage forms and their submissions. The Email API also covers marketing: contacts, segments, topics, events, broadcasts, automations, imports, exports, templates and suppressions.
 
 It extends the [Ruby Mail Library](https://github.com/mikel/mail) for seamless integration in your existing Ruby application. The API wrapper also allows you to construct and send messages directly without the Ruby Mail Library.
 
@@ -10,6 +10,8 @@ It extends the [Ruby Mail Library](https://github.com/mikel/mail) for seamless i
 * [Usage](#usage)
   * [Sending Email](#sending-messages-with-the-ruby-mail-library)
   * [Paubox Forms](#paubox-forms)
+  * [Marketing: contacts, segments, broadcasts and more](#marketing)
+  * [Webhooks](#webhooks)
 * [Contributing](#contributing)
 * [License](#license)
 
@@ -609,6 +611,51 @@ Two cases worth handling explicitly: subscribing a `target_url` that already has
 back as 422, and an id that doesn't belong to your account is a 404 rather than a 403. An id that
 isn't a UUID raises `ArgumentError` locally, before any request is made, as does calling any
 method without an API key.
+
+<a name="#marketing"></a>
+## Marketing: contacts, segments, broadcasts and more
+
+Contacts, contact properties, imports, segments, topics, events, broadcasts, automations, exports,
+templates, suppressions, settings and the audit log are part of the Paubox Email API.
+`Paubox::MarketingClient` calls them at `https://api.paubox.com/v1/email` with the same Email API
+key as `Paubox::Client` (a key with the `email_api` or `marketing` scope); there is nothing extra to configure.
+
+```ruby
+client = Paubox::MarketingClient.new # uses Paubox.configuration.api_key
+# or
+client = Paubox::MarketingClient.new(api_key: ENV['PAUBOX_API_KEY'])
+
+contact = client.create_contact(email: 'jane@example.com', first_name: 'Jane')
+contact['id'] # creates and updates return {"object", "id"}
+
+client.get_contact('jane@example.com') # contacts can be addressed by id or email
+client.update_contact('jane@example.com', properties: { plan: 'pro' })
+
+segment = client.create_segment(name: 'Pro plan',
+                                filter: { type: 'rule', field: 'contact.properties.plan',
+                                          operator: 'eq', value: 'pro' })
+client.add_form_to_segment(segment['id'], form_id)
+
+broadcast = client.create_broadcast(segment_id: segment['id'], from: 'news@example.com',
+                                    subject: 'What is new', html: '<p>Hi {{contact.first_name}}</p>')
+client.send_broadcast(broadcast['id'], scheduled_at: 'in 2 hours')
+
+client.send_event(event: 'plan_upgraded', email: 'jane@example.com', payload: { plan: 'pro' })
+
+client.delete_contact('jane@example.com') # => {"object"=>"contact", "id"=>"...", "deleted"=>true}
+```
+
+Lists take `limit` (1-100), `after` and `before`, and return `{"object" => "list", "has_more", "data"}`:
+
+```ruby
+page = client.list_contacts(limit: 100)
+page = client.list_contacts(limit: 100, after: page['data'].last['id']) if page['has_more']
+```
+
+A non-2xx response raises `Paubox::MarketingClient::Error` with `status_code`, `name` (for example
+`conflict` or `validation_error`), `message`, `url` and `response_body`.
+
+See [api.md](api.md#email-api-marketing) for every method.
 
 <a name="#contributing"></a>
 ## Contributing
