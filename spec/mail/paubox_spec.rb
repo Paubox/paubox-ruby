@@ -16,7 +16,7 @@ RSpec.describe Mail::Paubox do
       end
     end
 
-    it 'delivers a Mail message via the Transactional Email API' do
+    it 'delivers a Mail message via the Email API' do
       mail = message_with_attachments
       client = Paubox::Client.new
       stub_request(:post, client.send(:request_endpoint, 'messages'))

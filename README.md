@@ -390,6 +390,8 @@ result[:page_info]         # => {"count"=>42, "pages"=>2, "page"=>1, "items"=>25
 
 Required attributes: `title`, `form_json`, `customer_id`, and `version`. Optional attributes include `description`, `form_html`, `form_css`, `recipient`, `signable`, `signature_confirmation_label`, `subscription_list_id`, `type`, and `active`.
 
+`subscription_list_id` links the form to a legacy Paubox Marketing subscription list. Forms already linked this way keep working. To link a new form to a Marketing segment in the Paubox Email API, call `POST https://api.paubox.com/v1/email/segments/{id}/forms` with the segment id and `{ "form_id": "<form id>" }` instead.
+
 ```ruby
 client.create_form(title: 'Patient Intake Form',
                    form_json: { fields: [{ name: 'first_name' }] },
@@ -413,7 +415,7 @@ form.recipient # => "intake@yourdomain.com"
 
 #### Updating a Form
 
-Updates are partial: fields you omit are left unchanged. Updatable fields: `title`, `description`, `form_json`, `vanity_url`, `recipient`, `active`, and `subscription_list_id`.
+Updates are partial: fields you omit are left unchanged. Updatable fields: `title`, `description`, `form_json`, `vanity_url`, `recipient`, `active`, and `subscription_list_id` (legacy; see [Creating a Form](#creating-a-form)).
 
 ```ruby
 client.update_form('550e8400-e29b-41d4-a716-446655440000',
