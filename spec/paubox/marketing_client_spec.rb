@@ -382,7 +382,6 @@ RSpec.describe Paubox::MarketingClient do
         expect(e.status_code).to eq(409)
         expect(e.name).to eq('conflict')
         expect(e.message).to eq('a contact with this email exists')
-        expect(e.url).to eq("#{base}/contacts")
         expect(e.response_body).to eq(body.to_json)
       }
     end
@@ -445,6 +444,25 @@ RSpec.describe Paubox::MarketingClient do
         expect(e.name).to be_nil
         expect(e.message).to eq('Paubox Email API request failed (status 404)')
       }
+    end
+
+    it 'never exposes a contact email used as an identifier on the error' do
+      email = 'jane.doe+vip@example.com'
+      stub_request(:delete, "#{base}/contacts/jane.doe%2Bvip%40example.com")
+        .to_return(status: 404, body: { 'statusCode' => 404, 'name' => 'not_found', 'message' => 'contact not found' }.to_json)
+      stub_request(:get, "#{base}/contacts/jane.doe%2Bvip%40example.com/segments?limit=5")
+        .to_return(status: 502, body: '')
+
+      [-> { client.delete_contact(email) }, -> { client.list_contact_segments(email, limit: 5) }].each do |call|
+        expect { call.call }.to raise_error(described_class::Error) { |e|
+          expect(e).not_to respond_to(:url)
+          dump = [e.message, e.inspect, e.full_message,
+                  *e.instance_variables.map { |v| e.instance_variable_get(v).to_s }].join("\n")
+          expect(dump).not_to include(email)
+          expect(dump).not_to include('jane.doe%2Bvip%40example.com')
+          expect(dump).not_to include('jane.doe')
+        }
+      end
     end
 
     it 'never exposes the api key on the error' do

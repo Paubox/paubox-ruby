@@ -9,13 +9,12 @@ module Paubox
     TIMEOUT_SECONDS = 30
 
     class Error < StandardError
-      attr_reader :status_code, :name, :url, :response_body
+      attr_reader :status_code, :name, :response_body
 
-      def initialize(message, status_code: nil, name: nil, url: nil, response_body: nil)
+      def initialize(message, status_code: nil, name: nil, response_body: nil)
         super(message)
         @status_code   = status_code
         @name          = name
-        @url           = url
         @response_body = response_body
       end
     end
@@ -506,10 +505,10 @@ module Paubox
       body = response.body.to_s
       body.empty? ? nil : JSON.parse(body)
     rescue RestClient::ExceptionWithResponse => e
-      raise error_from(e, url)
+      raise error_from(e)
     end
 
-    def error_from(exception, url)
+    def error_from(exception)
       response = exception.response
       code     = response && response.code
       parsed   = begin
@@ -525,7 +524,6 @@ module Paubox
         message,
         status_code:   code || parsed['statusCode'] || legacy['code'],
         name:          parsed['name'] || legacy['title'],
-        url:           url,
         response_body: response && response.body
       )
     end

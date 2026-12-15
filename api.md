@@ -751,7 +751,6 @@ rescue Paubox::MarketingClient::Error => e
   e.status_code   # 409
   e.name          # "conflict"
   e.message       # "a contact with this email already exists"
-  e.url
   e.response_body # raw response
 end
 ```
@@ -767,4 +766,5 @@ end
 | 500 | `internal_server_error` |
 | 503 | `service_unavailable` |
 
-Like the other clients' errors, it never carries the `Authorization` header or the API key.
+It never carries the `Authorization` header, the API key or the request URL, so a contact email
+used as an identifier does not end up in error reports or logs.

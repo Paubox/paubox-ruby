@@ -653,7 +653,7 @@ page = client.list_contacts(limit: 100, after: page['data'].last['id']) if page[
 ```
 
 A non-2xx response raises `Paubox::MarketingClient::Error` with `status_code`, `name` (for example
-`conflict` or `validation_error`), `message`, `url` and `response_body`. Auth failures on templates,
+`conflict` or `validation_error`), `message` and `response_body`. It does not carry the request URL, so a contact email used as an identifier stays out of error reports. Auth failures on templates,
 template folders and suppressions come back as `{"errors": [{"code", "title", "details"}]}`; the
 error then carries the first entry's `title` as `name` and its `details` as `message`.
 
