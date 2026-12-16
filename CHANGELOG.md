@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0](https://github.com/Paubox/paubox-ruby/compare/v2.0.0...v2.1.0) (2026-12-16)
+
+
+### Features
+
+* add the Marketing API (contacts, segments, broadcasts and more) to the Email API client ([#39](https://github.com/Paubox/paubox-ruby/issues/39)) ([3a6489d](https://github.com/Paubox/paubox-ruby/commit/3a6489df5de98861a72bc5c06b5cdc0bfff4dd14))
+
 ## [2.0.0](https://github.com/Paubox/paubox-ruby/compare/v1.3.1...v2.0.0) (2026-10-14)
 
 
