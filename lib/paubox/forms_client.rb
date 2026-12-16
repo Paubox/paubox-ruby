@@ -205,7 +205,7 @@ module Paubox
         status_code:   response && response.code,
         url:           url,
         response_body: response && response.body
-      )
+      ), cause: nil
     end
   end
 end

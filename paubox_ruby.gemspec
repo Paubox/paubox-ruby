@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.email         = ['engineering@paubox.com']
 
   spec.summary       = "Paubox's Official Ruby SDK"
-  spec.description   = 'Ruby SDK for interacting with the Paubox Transactional Email HTTP API.'
+  spec.description   = 'Ruby SDK for interacting with the Paubox Email HTTP API.'
   spec.homepage      = 'https://www.paubox.com'
   spec.license       = 'Apache-2.0'
 

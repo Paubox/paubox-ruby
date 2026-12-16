@@ -27,6 +27,18 @@ RSpec.describe Paubox::FormsClient do
     Paubox.configuration = @original_configuration
   end
 
+  def reachable_strings(obj, seen = {})
+    return '' if obj.nil? || obj == true || obj == false || obj.is_a?(Numeric) || obj.is_a?(Symbol)
+    return '' if seen[obj.object_id]
+
+    seen[obj.object_id] = true
+    own    = obj.is_a?(Exception) ? [obj.message, obj.inspect, obj.full_message] : [obj.to_s]
+    nested = obj.is_a?(Hash) ? obj.to_a.flatten : Array(obj.is_a?(Array) ? obj : nil)
+    nested += obj.instance_variables.map { |v| obj.instance_variable_get(v) }
+    nested << obj.cause if obj.is_a?(Exception)
+    (own + nested.map { |o| reachable_strings(o, seen) }).join("\n")
+  end
+
   describe 'authentication' do
     let(:unauthenticated) { described_class.new }
 
@@ -422,6 +434,18 @@ RSpec.describe Paubox::FormsClient do
       expect(stats).to eq('active_form_count'       => 5,
                           'total_submission_count'  => 120,
                           'submissions_last_7_days' => 7)
+    end
+  end
+
+  describe 'errors' do
+    it 'never leaks the api key, and drops the RestClient cause' do
+      stub_request(:get, "#{base_url}/#{form_id}").to_return(status: 500, body: 'boom')
+
+      expect { client.find_form(form_id) }.to raise_error(Paubox::FormsClient::Error) { |e|
+        expect(e.cause).to be_nil
+        expect(e.response_body).to eq('boom')
+        expect(reachable_strings(e)).not_to include(api_key)
+      }
     end
   end
 end

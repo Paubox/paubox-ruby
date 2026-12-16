@@ -66,3 +66,42 @@ jobs:
             w = Paubox::WebhooksClient
             puts "#{w::WEBHOOKS_PROTOCOL}#{w::WEBHOOKS_HOST}#{w::WEBHOOKS_BASE}/endpoints"
           ' | .github/scripts/route-check.sh
+
+      - name: Probe every path the Marketing client builds
+        run: |
+          bundle exec ruby -Ilib -rpaubox -rwebmock -e '
+            include WebMock::API
+            WebMock.enable!
+            stub_request(:any, /.*/).to_return(status: 200, body: "{}")
+            requests = []
+            WebMock.after_request { |signature, _| requests << signature }
+            Paubox.configure { |c| c.api_key = "route-check" }
+            client  = Paubox::MarketingClient.new
+            readers = %i[api_key api_host api_protocol api_version upload_timeout]
+            methods = Paubox::MarketingClient.public_instance_methods(false) - readers
+            urls    = []
+            missed  = methods.sort.reject do |name|
+              params = client.method(name).parameters
+              args   = params.select { |type, _| type == :req }.map { "placeholder" }
+              keys   = params.select { |type, _| type == :keyreq }.map(&:last)
+              keys   = params.select { |type, _| type == :key }.first(1).map(&:last) if keys.empty?
+              before = requests.size
+              begin
+                if keys.empty?
+                  client.public_send(name, *args)
+                else
+                  client.public_send(name, *args, **keys.map { |key| [key, ["placeholder"]] }.to_h)
+                end
+              rescue StandardError => e
+                warn "#{name} raised #{e.class}: #{e.message}"
+              end
+              requests[before..-1].each do |signature|
+                uri = signature.uri
+                urls << "#{uri.scheme}://#{uri.host}#{uri.path}"
+              end
+              requests.size > before
+            end
+            abort "Marketing methods that sent no request: #{missed.join(", ")}" unless missed.empty?
+            warn "#{methods.size} Marketing methods build #{urls.uniq.size} distinct paths"
+            puts urls.uniq.sort
+          ' | .github/scripts/route-check.sh --auth-json
