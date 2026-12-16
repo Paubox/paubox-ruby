@@ -72,7 +72,9 @@ jobs:
           bundle exec ruby -Ilib -rpaubox -e '
             Paubox.configure { |c| c.api_key = "route-check" }
             base = Paubox::MarketingClient.new.send(:api_base_endpoint)
-            File.read("lib/paubox/marketing_client.rb")
-                .scan(/\b(?:get|post|patch|delete|path|request_endpoint)\(\x27([a-z][a-z\/-]*)\x27/)
-                .flatten.uniq.each { |segment| puts "#{base}/#{segment}" }
+            segments = File.read("lib/paubox/marketing_client.rb")
+                .scan(/\b(?:get|post|patch|delete|path|request_endpoint)\(\x27([^\x27]+)\x27/)
+                .flatten.uniq
+            abort "expected at least 14 Marketing paths, found #{segments.size}" if segments.size < 14
+            segments.each { |segment| puts "#{base}/#{segment}" }
           ' | .github/scripts/route-check.sh --auth-json

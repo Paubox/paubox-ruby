@@ -682,8 +682,10 @@ end
 | `remove_suppressions(emails: nil, ids: nil)` | `POST /suppressions/batch/remove` (exactly one of the two) |
 
 `/templates` is the Email API's versioned template resource. The older `/dynamic_templates`
-endpoints remain available through `Paubox::DynamicTemplates`. Brands and the unsubscribe page logo
-upload are not available at the public base URL yet, so they have no methods.
+endpoints remain available through `Paubox::DynamicTemplates`. Brands are not available at the
+public base URL yet, so they have no methods. The unsubscribe page logo upload
+(`PUT`/`DELETE /settings/unsubscribe_page/logo`) is reachable at the public base URL, but the SDK
+doesn't wrap it yet.
 
 ### Examples
 
