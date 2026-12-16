@@ -6,27 +6,40 @@ require 'rest-client'
 
 module Paubox
   class MarketingClient
-    TIMEOUT_SECONDS = 30
+    TIMEOUT_SECONDS        = 30
+    UPLOAD_TIMEOUT_SECONDS = 300
+
+    RESERVED_IDENTIFIERS = {
+      'contacts'     => %w[imports],
+      'segments'     => %w[preview metrics],
+      'events'       => %w[send],
+      'broadcasts'   => %w[metrics],
+      'automations'  => %w[metrics],
+      'suppressions' => %w[batch]
+    }.freeze
 
     class Error < StandardError
-      attr_reader :status_code, :name, :response_body
+      attr_reader :status_code, :name, :title, :server_message, :response_body
 
-      def initialize(message, status_code: nil, name: nil, response_body: nil)
+      def initialize(message, status_code: nil, name: nil, title: nil, server_message: nil, response_body: nil)
         super(message)
-        @status_code   = status_code
-        @name          = name
-        @response_body = response_body
+        @status_code    = status_code
+        @name           = name
+        @title          = title
+        @server_message = server_message
+        @response_body  = response_body
       end
     end
 
-    attr_reader :api_key, :api_host, :api_protocol, :api_version
+    attr_reader :api_key, :api_host, :api_protocol, :api_version, :upload_timeout
 
     def initialize(args = {})
       args = defaults.merge(args)
-      @api_key      = args[:api_key]
-      @api_host     = args[:api_host]
-      @api_protocol = args[:api_protocol]
-      @api_version  = args[:api_version]
+      @api_key        = args[:api_key]
+      @api_host       = args[:api_host]
+      @api_protocol   = args[:api_protocol]
+      @api_version    = args[:api_version]
+      @upload_timeout = args[:upload_timeout]
     end
 
     def list_contacts(params = {})
@@ -118,7 +131,7 @@ module Paubox
         memo[key] = value.is_a?(Hash) || value.is_a?(Array) ? value.to_json : value
       end
       request(method: :post, url: request_endpoint('contacts/imports'),
-              payload: fields.merge(file: file, multipart: true))
+              payload: fields.merge(file: file, multipart: true), timeout: upload_timeout)
     end
 
     def get_contact_import(id)
@@ -419,7 +432,7 @@ module Paubox
       delete(path('suppressions', suppression))
     end
 
-    def add_suppressions(emails)
+    def add_suppressions(emails:)
       post('suppressions/batch/add', emails: emails)
     end
 
@@ -458,6 +471,9 @@ module Paubox
         if %w[. ..].include?(part.to_s)
           raise ArgumentError, "#{parts[index - 1]} identifier must not be #{part.to_s.inspect}"
         end
+        if index == 1 && RESERVED_IDENTIFIERS.fetch(parts[0], []).include?(part.to_s.downcase)
+          raise ArgumentError, "#{parts[0]} identifier must not be #{part.to_s.inspect}"
+        end
 
         ERB::Util.url_encode(part.to_s)
       end.join('/')
@@ -494,38 +510,49 @@ module Paubox
       { api_key: Paubox.configuration && Paubox.configuration.api_key,
         api_host: 'api.paubox.com',
         api_protocol: 'https://',
-        api_version: 'v1' }
+        api_version: 'v1',
+        upload_timeout: UPLOAD_TIMEOUT_SECONDS }
     end
 
-    def request(method:, url:, payload: nil)
+    def request(method:, url:, payload: nil, timeout: TIMEOUT_SECONDS)
       response = RestClient::Request.execute(
         method: method, url: url, payload: payload,
-        headers: auth_header(payload), timeout: TIMEOUT_SECONDS
+        headers: auth_header(payload), timeout: timeout
       )
       body = response.body.to_s
       body.empty? ? nil : JSON.parse(body)
+    rescue RestClient::Exceptions::Timeout
+      raise Error.new('Paubox Email API request timed out', name: 'timeout'), cause: nil
     rescue RestClient::ExceptionWithResponse => e
-      raise error_from(e)
+      raise error_from(e.response), cause: nil
     end
 
-    def error_from(exception)
-      response = exception.response
-      code     = response && response.code
-      parsed   = begin
+    def error_from(response)
+      code   = response && response.code
+      parsed = begin
         response && JSON.parse(response.body.to_s)
       rescue JSON::ParserError
         nil
       end
-      parsed  = {} unless parsed.is_a?(Hash)
-      legacy  = parsed['errors'].is_a?(Array) && parsed['errors'].first.is_a?(Hash) ? parsed['errors'].first : {}
-      message = [parsed['message'], legacy['details'], legacy['title']].find { |m| m.is_a?(String) && !m.empty? }
-      message ||= "Paubox Email API request failed (status #{code || 'unknown'})"
+      parsed = {} unless parsed.is_a?(Hash)
+      legacy = parsed['errors'].is_a?(Array) && parsed['errors'].first.is_a?(Hash) ? parsed['errors'].first : {}
+      title  = legacy['title'].is_a?(String) ? legacy['title'] : nil
+      name   = snake_case(parsed['name'].is_a?(String) ? parsed['name'] : title)
       Error.new(
-        message,
-        status_code:   code || parsed['statusCode'] || legacy['code'],
-        name:          parsed['name'] || legacy['title'],
-        response_body: response && response.body
+        ['Paubox Email API error', code, name].compact.join(' '),
+        status_code:    code,
+        name:           name,
+        title:          title,
+        server_message: [parsed['message'], legacy['details']].find { |m| m.is_a?(String) && !m.empty? },
+        response_body:  response && response.body
       )
+    end
+
+    def snake_case(value)
+      return nil if value.nil?
+
+      code = value.strip.downcase.gsub(/[^a-z0-9]+/, '_').gsub(/\A_+|_+\z/, '')
+      code.empty? ? nil : code
     end
   end
 end

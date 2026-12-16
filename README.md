@@ -652,10 +652,21 @@ page = client.list_contacts(limit: 100)
 page = client.list_contacts(limit: 100, after: page['data'].last['id']) if page['has_more']
 ```
 
-A non-2xx response raises `Paubox::MarketingClient::Error` with `status_code`, `name` (for example
-`conflict` or `validation_error`), `message` and `response_body`. It does not carry the request URL, so a contact email used as an identifier stays out of error reports. Auth failures on templates,
-template folders and suppressions come back as `{"errors": [{"code", "title", "details"}]}`; the
-error then carries the first entry's `title` as `name` and its `details` as `message`.
+A non-2xx response raises `Paubox::MarketingClient::Error` with `status_code`, `name` (a snake_case
+code such as `conflict` or `validation_error`), `title`, `server_message` and `response_body`.
+`message` never contains server text: it is built only from the status and `name`, for example
+`Paubox Email API error 409 conflict`. The server's text is on `server_message` (and the raw body on
+`response_body`), and may contain PHI: a duplicate create answers `contact '<email>' already exists`.
+The error carries no request URL, API key or `cause`, so a contact email used as an identifier stays
+out of error reports. Auth failures on templates, template folders and suppressions come back as
+`{"errors": [{"code", "title", "details"}]}`; `name` is then the first entry's `title` in snake_case
+(`invalid_access_token`), `title` keeps the original and `server_message` is its `details`.
+
+A request that times out raises the same error with `name` `timeout`, `status_code` `nil` and the
+message `Paubox Email API request timed out`. Requests time out after 30 seconds, except
+`upload_contact_import`, which waits `upload_timeout` seconds (300 by default; pass
+`MarketingClient.new(upload_timeout: ...)` to change it). A timed-out upload may still have been
+received, so check `list_contact_imports` before retrying one, or you may create a duplicate import.
 
 See [api.md](api.md#email-api-marketing) for every method.
 

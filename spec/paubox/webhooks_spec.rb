@@ -8,6 +8,18 @@ RSpec.describe Paubox::WebhooksClient do
   let(:endpoint_id) { '2ec66c21-bf48-48eb-8d28-f80b2d6b77c7' }
   let(:base)        { 'https://api.paubox.com/v1/webhooks/endpoints' }
 
+  def reachable_strings(obj, seen = {})
+    return '' if obj.nil? || obj == true || obj == false || obj.is_a?(Numeric) || obj.is_a?(Symbol)
+    return '' if seen[obj.object_id]
+
+    seen[obj.object_id] = true
+    own    = obj.is_a?(Exception) ? [obj.message, obj.inspect, obj.full_message] : [obj.to_s]
+    nested = obj.is_a?(Hash) ? obj.to_a.flatten : Array(obj.is_a?(Array) ? obj : nil)
+    nested += obj.instance_variables.map { |v| obj.instance_variable_get(v) }
+    nested << obj.cause if obj.is_a?(Exception)
+    (own + nested.map { |o| reachable_strings(o, seen) }).join("\n")
+  end
+
   let(:endpoint) do
     {
       'id' => endpoint_id,
@@ -258,12 +270,11 @@ RSpec.describe Paubox::WebhooksClient do
     it 'does not carry the api key on the error' do
       stub_request(:get, base).to_return(status: 500, body: 'boom')
 
-      begin
-        client.list_webhook_endpoints
-      rescue Paubox::WebhooksClient::Error => e
-        expect(e.message).not_to include(api_key)
+      expect { client.list_webhook_endpoints }.to raise_error(Paubox::WebhooksClient::Error) { |e|
+        expect(e.cause).to be_nil
         expect(e.response_body).to eq('boom')
-      end
+        expect(reachable_strings(e)).not_to include(api_key)
+      }
     end
   end
 end

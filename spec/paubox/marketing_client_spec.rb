@@ -11,6 +11,18 @@ RSpec.describe Paubox::MarketingClient do
   let(:id2)     { '0193b0c2-6f3e-7c4a-9d2e-5f1a2b3c4d5f' }
   let(:created) { { 'object' => 'contact', 'id' => id } }
 
+  def reachable_strings(obj, seen = {})
+    return '' if obj.nil? || obj == true || obj == false || obj.is_a?(Numeric) || obj.is_a?(Symbol)
+    return '' if seen[obj.object_id]
+
+    seen[obj.object_id] = true
+    own    = obj.is_a?(Exception) ? [obj.message, obj.inspect, obj.full_message] : [obj.to_s]
+    nested = obj.is_a?(Hash) ? obj.to_a.flatten : Array(obj.is_a?(Array) ? obj : nil)
+    nested += obj.instance_variables.map { |v| obj.instance_variable_get(v) }
+    nested << obj.cause if obj.is_a?(Exception)
+    (own + nested.map { |o| reachable_strings(o, seen) }).join("\n")
+  end
+
   def stub_json(method, url, response: { 'object' => 'ok' }, status: 200)
     stub_request(method, url).to_return(
       status: status, body: response.to_json, headers: { 'Content-Type' => 'application/json' }
@@ -64,6 +76,31 @@ RSpec.describe Paubox::MarketingClient do
       expect { client.remove_form_from_segment(id, '.') }.to raise_error(ArgumentError, /must not be "\."/)
       expect { client.get_contact('..') }.to raise_error(ArgumentError, /contacts identifier/)
       expect(a_request(:any, /api\.paubox\.com/)).not_to have_been_made
+    end
+
+    it 'rejects identifiers that collide with a static sub-resource before any request' do
+      expect { client.get_contact('imports') }.to raise_error(ArgumentError, /contacts identifier must not be "imports"/)
+      expect { client.delete_contact('Imports') }.to raise_error(ArgumentError, /contacts identifier/)
+      expect { client.update_contact('imports', {}) }.to raise_error(ArgumentError, /contacts identifier/)
+      expect { client.get_segment('metrics') }.to raise_error(ArgumentError, /segments identifier/)
+      expect { client.delete_segment('preview') }.to raise_error(ArgumentError, /segments identifier/)
+      expect { client.get_event('send') }.to raise_error(ArgumentError, /events identifier/)
+      expect { client.get_broadcast('metrics') }.to raise_error(ArgumentError, /broadcasts identifier/)
+      expect { client.get_automation('metrics') }.to raise_error(ArgumentError, /automations identifier/)
+      expect { client.get_suppression('batch') }.to raise_error(ArgumentError, /suppressions identifier/)
+      expect { client.delete_suppression('batch') }.to raise_error(ArgumentError, /suppressions identifier/)
+      expect(a_request(:any, /api\.paubox\.com/)).not_to have_been_made
+    end
+
+    it 'allows reserved words where they cannot collide' do
+      stub_json(:post, "#{base}/contacts/#{id}/segments/metrics")
+      stub_json(:get, "#{base}/templates/imports")
+
+      client.add_contact_to_segment(id, 'metrics')
+      client.get_template('imports')
+
+      expect(a_request(:post, "#{base}/contacts/#{id}/segments/metrics")).to have_been_made.once
+      expect(a_request(:get, "#{base}/templates/imports")).to have_been_made.once
     end
 
     it 'requires type for broadcast recipients' do
@@ -196,7 +233,8 @@ RSpec.describe Paubox::MarketingClient do
       [:create_suppression, [{ email: 'jane@example.com' }], :post, 'suppressions', { email: 'jane@example.com' }],
       [:get_suppression, [:id], :get, 'suppressions/:id', nil],
       [:delete_suppression, [:id], :delete, 'suppressions/:id', nil],
-      [:add_suppressions, [['a@example.com']], :post, 'suppressions/batch/add', { emails: ['a@example.com'] }],
+      [:add_suppressions, [{ emails: ['a@example.com'] }], :post, 'suppressions/batch/add',
+       { emails: ['a@example.com'] }],
       [:remove_suppressions, [{ ids: [:id] }], :post, 'suppressions/batch/remove', { ids: [:id] }]
     ]
 
@@ -215,7 +253,7 @@ RSpec.describe Paubox::MarketingClient do
         stub_json(verb, url)
 
         call_args = resolve.call(args)
-        result = if call_args.last.is_a?(Hash) && method_name == :remove_suppressions
+        result = if %i[add_suppressions remove_suppressions].include?(method_name)
                    client.public_send(method_name, **call_args.last)
                  else
                    client.public_send(method_name, *call_args)
@@ -235,6 +273,12 @@ RSpec.describe Paubox::MarketingClient do
 
     it 'covers every operation published at /v1/email' do
       expect(operations.size).to eq(97)
+    end
+
+    it 'covers every public method' do
+      readers = %i[api_key api_host api_protocol api_version upload_timeout]
+      expect(operations.map(&:first) + %i[upload_contact_import])
+        .to match_array(described_class.public_instance_methods(false) - readers)
     end
   end
 
@@ -365,6 +409,47 @@ RSpec.describe Paubox::MarketingClient do
     end
   end
 
+  describe 'timeouts' do
+    it 'gives multipart uploads a longer timeout than other requests' do
+      stub_json(:post, "#{base}/contacts/imports")
+      stub_json(:get, "#{base}/topics")
+      allow(RestClient::Request).to receive(:execute).and_call_original
+
+      client.upload_contact_import(StringIO.new("Email\n"))
+      client.list_topics
+
+      expect(RestClient::Request).to have_received(:execute).with(hash_including(timeout: 300)).once
+      expect(RestClient::Request).to have_received(:execute).with(hash_including(timeout: 30)).once
+    end
+
+    it 'takes the upload timeout from upload_timeout:' do
+      stub_json(:post, "#{base}/contacts/imports")
+      allow(RestClient::Request).to receive(:execute).and_call_original
+
+      described_class.new(api_key: api_key, upload_timeout: 900).upload_contact_import(StringIO.new("Email\n"))
+
+      expect(RestClient::Request).to have_received(:execute).with(hash_including(timeout: 900))
+    end
+
+    it 'raises a timeout error with no status' do
+      stub_request(:get, "#{base}/contacts/jane%40example.com").to_timeout
+
+      expect { client.get_contact('jane@example.com') }.to raise_error(described_class::Error) { |e|
+        expect(e.message).to eq('Paubox Email API request timed out')
+        expect(e.status_code).to be_nil
+        expect(e.name).to eq('timeout')
+        expect(e.cause).to be_nil
+        expect(reachable_strings(e)).not_to include('jane')
+      }
+    end
+  end
+
+  describe '#add_suppressions' do
+    it 'takes emails: as a keyword' do
+      expect { client.add_suppressions(['a@example.com']) }.to raise_error(ArgumentError)
+    end
+  end
+
   describe '#remove_suppressions' do
     it 'requires exactly one of emails: or ids:' do
       expect { client.remove_suppressions }.to raise_error(ArgumentError, /exactly one/)
@@ -374,15 +459,19 @@ RSpec.describe Paubox::MarketingClient do
   end
 
   describe 'errors' do
-    it 'maps the error envelope onto Paubox::MarketingClient::Error, keeping name' do
-      body = { 'statusCode' => 409, 'name' => 'conflict', 'message' => 'a contact with this email exists' }
+    it 'keeps the server text off the message' do
+      body = { 'statusCode' => 409, 'name' => 'conflict', 'message' => "contact 'jane@example.com' already exists" }
       stub_json(:post, "#{base}/contacts", response: body, status: 409)
 
       expect { client.create_contact(email: 'jane@example.com') }.to raise_error(described_class::Error) { |e|
+        expect(e.message).to eq('Paubox Email API error 409 conflict')
         expect(e.status_code).to eq(409)
         expect(e.name).to eq('conflict')
-        expect(e.message).to eq('a contact with this email exists')
+        expect(e.title).to be_nil
+        expect(e.server_message).to eq("contact 'jane@example.com' already exists")
         expect(e.response_body).to eq(body.to_json)
+        expect([e.message, e.inspect, e.full_message].join("\n")).not_to include('jane')
+        expect(e.cause).to be_nil
       }
     end
 
@@ -393,6 +482,8 @@ RSpec.describe Paubox::MarketingClient do
       expect { client.list_contacts(limit: 500) }.to raise_error(described_class::Error) { |e|
         expect(e.status_code).to eq(422)
         expect(e.name).to eq('validation_error')
+        expect(e.server_message).to eq('`limit`: must be 1-100')
+        expect(e.message).to eq('Paubox Email API error 422 validation_error')
       }
     end
 
@@ -404,7 +495,8 @@ RSpec.describe Paubox::MarketingClient do
       expect { client.list_contacts }.to raise_error(described_class::Error) { |e|
         expect(e.status_code).to eq(403)
         expect(e.name).to eq('invalid_api_key')
-        expect(e.message).to eq('API key is invalid')
+        expect(e.server_message).to eq('API key is invalid')
+        expect(e.message).to eq('Paubox Email API error 403 invalid_api_key')
       }
     end
 
@@ -419,58 +511,53 @@ RSpec.describe Paubox::MarketingClient do
       %i[list_templates list_template_folders list_suppressions].each do |method_name|
         expect { client.public_send(method_name) }.to raise_error(described_class::Error) { |e|
           expect(e.status_code).to eq(401)
-          expect(e.name).to eq('Invalid Access Token')
-          expect(e.message).to eq('Access token is missing or does not match endpoint username')
+          expect(e.name).to eq('invalid_access_token')
+          expect(e.title).to eq('Invalid Access Token')
+          expect(e.server_message).to eq('Access token is missing or does not match endpoint username')
+          expect(e.message).to eq('Paubox Email API error 401 invalid_access_token')
           expect(e.response_body).to eq(body)
         }
       end
     end
 
-    it 'falls back to a generic message when the body is not the envelope' do
+    it 'falls back to the status alone when the body is not an envelope' do
       stub_request(:get, "#{base}/topics").to_return(status: 502, body: '<html>bad gateway</html>')
 
       expect { client.list_topics }.to raise_error(described_class::Error) { |e|
         expect(e.status_code).to eq(502)
         expect(e.name).to be_nil
-        expect(e.message).to eq('Paubox Email API request failed (status 502)')
+        expect(e.server_message).to be_nil
+        expect(e.message).to eq('Paubox Email API error 502')
       }
     end
 
-    it 'falls back to a generic message for an empty 404' do
+    it 'falls back to the status alone for an empty 404' do
       stub_request(:get, "#{base}/topics").to_return(status: 404, body: '')
 
       expect { client.list_topics }.to raise_error(described_class::Error) { |e|
         expect(e.status_code).to eq(404)
         expect(e.name).to be_nil
-        expect(e.message).to eq('Paubox Email API request failed (status 404)')
+        expect(e.message).to eq('Paubox Email API error 404')
       }
     end
 
-    it 'never exposes a contact email used as an identifier on the error' do
-      email = 'jane.doe+vip@example.com'
-      stub_request(:delete, "#{base}/contacts/jane.doe%2Bvip%40example.com")
-        .to_return(status: 404, body: { 'statusCode' => 404, 'name' => 'not_found', 'message' => 'contact not found' }.to_json)
-      stub_request(:get, "#{base}/contacts/jane.doe%2Bvip%40example.com/segments?limit=5")
-        .to_return(status: 502, body: '')
+    it 'never leaks a contact email used as an identifier, or the api key' do
+      email   = 'jane.doe+vip@example.com'
+      encoded = 'jane.doe%2Bvip%40example.com'
+      stub_request(:delete, "#{base}/contacts/#{encoded}")
+        .to_return(status: 404, body: { 'statusCode' => 404, 'name' => 'not_found', 'message' => 'not found' }.to_json)
+      stub_request(:get, "#{base}/contacts/#{encoded}/segments?limit=5").to_return(status: 502, body: '')
+      stub_request(:patch, "#{base}/contacts/#{encoded}").to_timeout
 
-      [-> { client.delete_contact(email) }, -> { client.list_contact_segments(email, limit: 5) }].each do |call|
+      [-> { client.delete_contact(email) }, -> { client.list_contact_segments(email, limit: 5) },
+       -> { client.update_contact(email, first_name: 'Jane') }].each do |call|
         expect { call.call }.to raise_error(described_class::Error) { |e|
           expect(e).not_to respond_to(:url)
-          dump = [e.message, e.inspect, e.full_message,
-                  *e.instance_variables.map { |v| e.instance_variable_get(v).to_s }].join("\n")
-          expect(dump).not_to include(email)
-          expect(dump).not_to include('jane.doe%2Bvip%40example.com')
-          expect(dump).not_to include('jane.doe')
+          expect(e.cause).to be_nil
+          dump = reachable_strings(e)
+          [email, encoded, 'jane.doe', api_key].each { |secret| expect(dump).not_to include(secret) }
         }
       end
-    end
-
-    it 'never exposes the api key on the error' do
-      stub_json(:get, "#{base}/topics", response: { 'name' => 'invalid_api_key', 'message' => 'no' }, status: 403)
-
-      expect { client.list_topics }.to raise_error(described_class::Error) { |e|
-        expect(e.instance_variables.map { |v| e.instance_variable_get(v).to_s }.join).not_to include(api_key)
-      }
     end
   end
 end

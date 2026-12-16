@@ -180,7 +180,7 @@ module Paubox
         status_code:   code,
         url:           url,
         response_body: response && response.body
-      )
+      ), cause: nil
     end
 
     # The service answers failures as {"message": "..."}; anything else falls

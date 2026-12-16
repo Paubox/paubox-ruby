@@ -525,7 +525,7 @@ Authorization: Token token=<api_key>
 ```
 
 `MarketingClient.new` takes the same `api_key`, `api_host`, `api_protocol` and `api_version`
-options as `Paubox::Client`.
+options as `Paubox::Client`, plus `upload_timeout` (see [Timeouts](#marketing-timeouts)).
 
 ### Base URL
 
@@ -550,6 +550,10 @@ https://api.paubox.com/v1/email
 - A `nil` or empty identifier, or one that is `.` or `..`, raises `ArgumentError` before any
   request is made. Identifiers are percent-encoded, so a space is sent as `%20` and a `/` cannot
   change the path.
+- An identifier that would name a fixed sub-resource instead also raises `ArgumentError`, so
+  `get_contact('imports')` cannot return the import list. The reserved names are `imports` for
+  contacts, `preview` and `metrics` for segments, `send` for events, `metrics` for broadcasts and
+  automations, and `batch` for suppressions (case-insensitive).
 
 ### Paging
 
@@ -678,7 +682,7 @@ end
 | `create_suppression(attrs)` | `POST /suppressions` |
 | `get_suppression(suppression)` | `GET /suppressions/{suppression}` |
 | `delete_suppression(suppression)` | `DELETE /suppressions/{suppression}` |
-| `add_suppressions(emails)` | `POST /suppressions/batch/add` |
+| `add_suppressions(emails:)` | `POST /suppressions/batch/add` |
 | `remove_suppressions(emails: nil, ids: nil)` | `POST /suppressions/batch/remove` (exactly one of the two) |
 
 `/templates` is the Email API's versioned template resource. The older `/dynamic_templates`
@@ -724,7 +728,7 @@ client.get_contact_import(import['id'])['status']
 export = client.create_export(type: 'contacts', segment_id: segment['id'])
 client.get_export(export['id'])['download_url']
 
-client.add_suppressions(['bounced@example.com'])
+client.add_suppressions(emails: ['bounced@example.com'])
 client.list_audit_log(action: 'broadcast.scheduled', limit: 50)
 
 client.delete_contact('jane@example.com') # => {"object"=>"contact", "id"=>"...", "deleted"=>true}
@@ -733,7 +737,12 @@ client.delete_contact('jane@example.com') # => {"object"=>"contact", "id"=>"..."
 ### Marketing Errors
 
 Every non-2xx response raises `Paubox::MarketingClient::Error`. Marketing resources answer
-`{"statusCode", "name", "message"}`; switch on `name`, since the message is for people and can change.
+`{"statusCode", "name", "message"}`; switch on `name`.
+
+`message` never contains server text. It is built only from the HTTP status and `name`, for example
+`Paubox Email API error 409 conflict`, or `Paubox Email API error 502` when there is no `name`. The
+server's text is on `server_message`, and the raw body on `response_body`. Both may contain PHI: a
+duplicate create answers `contact '<email>' already exists`. Keep them out of logs and error reports.
 
 Templates, template folders and suppressions answer an auth failure (a bad key or an inactive
 account) in the Email API's older format instead:
@@ -742,24 +751,26 @@ account) in the Email API's older format instead:
 {"errors": [{"code": 401, "title": "Invalid Access Token", "details": "Access token is missing or does not match endpoint username"}]}
 ```
 
-For that format `name` is the first error's `title`, `message` its `details` and `status_code` the
-HTTP status. Any other body (an HTML or empty error page) gives `name` `nil` and the message
-`Paubox Email API request failed (status <code>)`.
+For that format `name` is the first error's `title` in snake_case (`invalid_access_token`), `title`
+keeps the original (`Invalid Access Token`), `server_message` is its `details` and `status_code` the
+HTTP status. For the other format `title` is `nil`. Any other body (an HTML or empty error page)
+gives `name` and `server_message` `nil`.
 
 ```ruby
 begin
   client.create_contact(email: 'jane@example.com')
 rescue Paubox::MarketingClient::Error => e
-  e.status_code   # 409
-  e.name          # "conflict"
-  e.message       # "a contact with this email already exists"
-  e.response_body # raw response
+  e.status_code    # 409
+  e.name           # "conflict"
+  e.message        # "Paubox Email API error 409 conflict"
+  e.server_message # "contact 'jane@example.com' already exists" (may contain PHI)
+  e.response_body  # raw response (may contain PHI)
 end
 ```
 
 | Status | `name` |
 | --- | --- |
-| 401 | `missing_api_key`, or `Invalid Access Token` on templates, template folders and suppressions |
+| 401 | `missing_api_key`, or `invalid_access_token` on templates, template folders and suppressions |
 | 403 | `invalid_api_key`, `forbidden` |
 | 404 | `not_found` |
 | 409 | `conflict` |
@@ -768,5 +779,20 @@ end
 | 500 | `internal_server_error` |
 | 503 | `service_unavailable` |
 
-It never carries the `Authorization` header, the API key or the request URL, so a contact email
-used as an identifier does not end up in error reports or logs.
+It never carries the `Authorization` header, the API key or the request URL, and its `cause` is
+`nil`, so a contact email used as an identifier does not end up in error reports or logs.
+
+<a name="marketing-timeouts"></a>
+### Timeouts
+
+Requests time out after 30 seconds. `upload_contact_import` waits `upload_timeout` seconds instead,
+300 by default:
+
+```ruby
+client = Paubox::MarketingClient.new(upload_timeout: 600)
+```
+
+A timeout raises `Paubox::MarketingClient::Error` with `name` `timeout`, `status_code` `nil` and the
+message `Paubox Email API request timed out`. A timed-out request may still have reached the
+server. Retrying a timed-out upload can create a duplicate import, so check `list_contact_imports`
+first.
