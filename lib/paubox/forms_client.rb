@@ -51,8 +51,19 @@ module Paubox
       url     = "#{@protocol}#{@host}#{@base}/api/forms/#{encode_segment(form_id)}/submissions"
       payload = { form_data: form_data }
       payload[:attachments] = attachments unless attachments.empty?
-      request(method: :post, url: url, payload: payload.to_json,
-              headers: { content_type: :json, accept: :json })
+      # Sends no key at first. A form that requires hCaptcha refuses that and takes
+      # a key that can access it instead, so the response is sent again with the key,
+      # if there is one. The refused request stored nothing, so this can't create a
+      # duplicate. A key sent up front would also let a response into an unpublished form.
+      begin
+        request(method: :post, url: url, payload: payload.to_json,
+                headers: { content_type: :json, accept: :json })
+      rescue Error => e
+        raise if !captcha_required?(e) || @api_key.to_s.strip.empty?
+
+        request(method: :post, url: url, payload: payload.to_json,
+                headers: auth_headers.merge(content_type: :json))
+      end
     end
 
     def list_forms(params = {})
@@ -162,6 +173,15 @@ module Paubox
     end
 
     private
+
+    def captcha_required?(error)
+      return false unless error.status_code == 422
+
+      body = JSON.parse(error.response_body.to_s)
+      body.is_a?(Hash) && body['code'] == 'captcha_required'
+    rescue JSON::ParserError
+      false
+    end
 
     def auth_headers(accept: :json)
       if @api_key.nil? || @api_key.to_s.empty?

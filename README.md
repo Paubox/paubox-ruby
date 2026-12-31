@@ -302,7 +302,7 @@ The Paubox Forms API has two kinds of endpoints. **Public endpoints** (fetching 
 
 ### Public Endpoints (No Authentication)
 
-These endpoints send no auth header, so `Paubox::FormsClient` can be constructed without any credentials.
+These endpoints send no auth header, so `Paubox::FormsClient` can be constructed without any credentials. The exception is submitting to a form that requires hCaptcha, which needs a key: see [api.md](api.md).
 
 #### Getting Form Metadata
 
