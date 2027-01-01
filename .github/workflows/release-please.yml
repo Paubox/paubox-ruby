@@ -44,7 +44,7 @@ jobs:
       # itself to RubyGems.org and the push fails.
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
           # The gemspec builds its file list from `git ls-files`, so the
