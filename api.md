@@ -265,6 +265,9 @@ Submits a respondent's answers for a form. On success, the service stores the su
 - `201` — submission accepted (no body)
 - `400` — missing required `form_data` field
 - `404` — form not found
+- `422` — the form requires hCaptcha (`"code": "captcha_required"`), or the submission is invalid
+
+**Forms that require hCaptcha:** only a person on the form page can pass that check. For such a form, `submit_form` sends the response with the client's API key instead (`api_key:` or `forms_api_key`). The key needs the `forms` scope and access to the form, and is sent only when the form asks for it. Without such a key nothing is submitted, and the client raises `Paubox::FormsClient::Error` with `status_code` 422.
 
 **Ruby usage:**
 ```ruby

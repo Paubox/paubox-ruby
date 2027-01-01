@@ -96,4 +96,50 @@ RSpec.describe Paubox::FormsClient do
       expect(response.code).to eq 201
     end
   end
+
+  describe '#submit_form on a form that requires hCaptcha' do
+    let(:required) { '{"message":"This form needs an hCaptcha check.","code":"captcha_required"}' }
+    let(:sent) { [] }
+
+    def submit(api_key, *answers)
+      stub_request(:post, post_url).to_return do |req|
+        sent << [req.headers['Authorization'], req.body]
+        status, body = answers.shift
+        { status: status, body: body }
+      end
+      described_class.new(api_key: api_key).submit_form(form_id, form_data: sample_form_data)
+    end
+
+    it 'keeps the key back from an ordinary form' do
+      expect(submit('key', [201, '']).code).to eq 201
+      expect(sent.map(&:first)).to eq [nil]
+    end
+
+    it 'sends the same response again with the key' do
+      expect(submit('key', [422, required], [201, '']).code).to eq 201
+      expect(sent.map(&:first)).to eq [nil, 'Bearer key']
+      expect(sent.map(&:last).uniq.length).to eq 1
+    end
+
+    it 'raises when the key cannot access the form' do
+      expect { submit('key', [422, required], [422, required]) }
+        .to raise_error(Paubox::FormsClient::Error) { |e| expect(e.response_body).to eq required }
+      expect(sent.length).to eq 2
+    end
+
+    ['', ' '].each do |api_key|
+      it "does not try again with api_key #{api_key.inspect}" do
+        expect { submit(api_key, [422, required]) }.to raise_error(Paubox::FormsClient::Error)
+        expect(sent.length).to eq 1
+      end
+    end
+
+    [[422, '{"message":"x","code":"captcha_failed"}'], [422, 'plain text'], [422, ''],
+     [404, '{"code":"captcha_required"}']].each do |answer|
+      it "does not send the key after #{answer.inspect}" do
+        expect { submit('key', answer) }.to raise_error(Paubox::FormsClient::Error)
+        expect(sent.map(&:first)).to eq [nil]
+      end
+    end
+  end
 end
